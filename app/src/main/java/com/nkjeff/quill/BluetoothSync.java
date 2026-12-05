@@ -74,21 +74,26 @@ final class BluetoothSync {
         ssl.startHandshake();
 
         byte[] peerFingerprint=fingerprint((X509Certificate)ssl.getSession().getPeerCertificates()[0]);
+        byte[] localFingerprint=fingerprint((X509Certificate)ks.getCertificate(IDENTITY_ALIAS));
         byte[] localNonce=new byte[32]; new SecureRandom().nextBytes(localNonce);
         DataInputStream in=new DataInputStream(new BufferedInputStream(ssl.getInputStream()));
         DataOutputStream out=new DataOutputStream(new BufferedOutputStream(ssl.getOutputStream()));
         writeFrame(out,localNonce);
         byte[] peerNonce=readFrame(in,64);
         if(peerNonce.length!=32) throw new IOException("配对握手数据无效");
-        byte[] first=compare(localNonce,peerNonce)<=0?localNonce:peerNonce;
-        byte[] second=first==localNonce?peerNonce:localNonce;
+        boolean localFirst=compare(localNonce,peerNonce)<=0;
+        byte[] first=localFirst?localNonce:peerNonce;
+        byte[] second=localFirst?peerNonce:localNonce;
+        byte[] certFirst=localFirst?localFingerprint:peerFingerprint;
+        byte[] certSecond=localFirst?peerFingerprint:localFingerprint;
+        byte[] transcript=join("Quill TLS pairing v1".getBytes(StandardCharsets.UTF_8),first,second,certFirst,certSecond);
         byte[] salt=join(first,second);
         PBEKeySpec ps=new PBEKeySpec(pin.toCharArray(),salt,310000,256);
         byte[] authKey=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(ps).getEncoded();
-        byte[] proof=hmac(authKey,join("Quill TLS pairing v1".getBytes(StandardCharsets.UTF_8),localNonce,peerNonce));
+        byte[] proof=hmac(authKey,transcript);
         writeFrame(out,proof);
         byte[] peerProof=readFrame(in,64);
-        byte[] expected=hmac(authKey,join("Quill TLS pairing v1".getBytes(StandardCharsets.UTF_8),peerNonce,localNonce));
+        byte[] expected=hmac(authKey,transcript);
         if(!MessageDigest.isEqual(peerProof,expected)) throw new SecurityException("配对码错误或设备身份验证失败");
         trust.pinAfterSuccessfulPairing(peerFingerprint);
 
