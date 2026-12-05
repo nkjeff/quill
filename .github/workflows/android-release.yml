@@ -18,6 +18,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android build tools
+        run: sdkmanager 'build-tools;35.0.0'
       - name: Validate persistent release signing secrets
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -50,10 +55,10 @@ jobs:
           for apk in app/build/outputs/apk/*/release/*.apk; do
             test -f "$apk"
             name=$(basename "$apk")
-            apksigner verify --verbose "$apk"
-            cert=$(apksigner verify --print-certs "$apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}')
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+            cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}')
             test "$cert" = "$SIGNING_CERT_SHA256"
-            badging=$(aapt dump badging "$apk" | head -n 1)
+            badging=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | head -n 1)
             package=$(echo "$badging" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")
             version_code=$(echo "$badging" | sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p")
             version_name=$(echo "$badging" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p")
