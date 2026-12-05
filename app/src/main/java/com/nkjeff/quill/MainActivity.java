@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("蓝牙同步")
             .setItems(new String[]{"等待另一台设备连接","连接已配对设备"},(d,which)->{if(which==0)waitForPeer();else choosePeer();}).show();
     }
-    private String newPin(){ return String.format(java.util.Locale.US,"%06d",new SecureRandom().nextInt(1000000)); }
+    private String newPin(){ return String.format(java.util.Locale.US,"%08d",new SecureRandom().nextInt(100000000)); }
     private void waitForPeer() {
         String pin=newPin();
         new AlertDialog.Builder(this).setTitle("等待连接")
@@ -74,10 +74,10 @@ public final class MainActivity extends Activity {
         } catch(SecurityException e){message("缺少蓝牙连接权限，请允许后重试");}
     }
     private void enterPin(BluetoothDevice device) {
-        EditText input=new EditText(this); input.setHint("输入另一台设备显示的6位配对码"); input.setInputType(2); input.setSingleLine(true);
+        EditText input=new EditText(this); input.setHint("输入另一台设备显示的8位配对码"); input.setInputType(2); input.setSingleLine(true);
         new AlertDialog.Builder(this).setTitle("安全配对").setView(input).setPositiveButton("连接并同步",(d,w)->{
             String pin=input.getText().toString();
-            if(!pin.matches("[0-9]{6}")){message("请输入6位数字配对码");return;}
+            if(!pin.matches("[0-9]{8}")){message("请输入8位数字配对码");return;}
             message("正在连接…请保持两台设备的应用打开");
             sync.connect(device,pin,m->runOnUiThread(()->{message(m);refresh();}));
         }).setNegativeButton("取消",null).show();
