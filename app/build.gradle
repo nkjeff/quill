@@ -1,5 +1,8 @@
 plugins { id 'com.android.application' }
 
+def ciBuildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+def ciVersionName = "1.0.${ciBuildNumber}"
+
 android {
     namespace 'com.nkjeff.quill'
     compileSdk 35
@@ -8,8 +11,8 @@ android {
         applicationId 'com.nkjeff.bjtb'
         minSdk 26
         targetSdk 35
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
-        versionName "1.0.${System.getenv('GITHUB_RUN_NUMBER') ?: '1'}"
+        versionCode = ciBuildNumber
+        versionName = ciVersionName
     }
 
     signingConfigs {
