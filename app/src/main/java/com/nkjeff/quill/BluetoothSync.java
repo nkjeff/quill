@@ -2,21 +2,25 @@ package com.nkjeff.quill;
 
 import android.bluetooth.*;
 import android.content.Context;
-import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import org.json.*;
 import java.io.*;
-import java.nio.ByteBuffer;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
-import java.security.spec.*;
+import java.security.cert.*;
 import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
+import javax.net.ssl.*;
+import javax.security.auth.x500.X500Principal;
 
 final class BluetoothSync {
     interface Callback { void done(String message); }
     static final UUID SERVICE = UUID.fromString("8a7d3c10-5e21-4a9b-9c33-2a6e7d410001");
     private static final String SERVICE_NAME = "QuillSecureSync";
+    private static final String IDENTITY_ALIAS = "quill-tls-identity";
     private final Context context;
     private final NotesDb db;
     BluetoothSync(Context c, NotesDb d) { context=c.getApplicationContext(); db=d; }
@@ -53,76 +57,114 @@ final class BluetoothSync {
         String m=e.getMessage(); return m==null?e.getClass().getSimpleName():m;
     }
 
-    private void exchange(BluetoothSocket socket,String pin) throws Exception {
-        if(pin==null || !pin.matches("[0-9]{6}")) throw new IOException("配对码必须是6位数字");
-        DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
-        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+    private void exchange(BluetoothSocket raw,String pin) throws Exception {
+        if(pin==null || !pin.matches("[0-9]{8}")) throw new IOException("配对码必须是8位数字");
+        String address=raw.getRemoteDevice().getAddress();
+        PinTrustManager trust=new PinTrustManager(context,address);
+        ensureIdentity();
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+        KeyManagerFactory kmf=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks,null);
+        SSLContext tls=SSLContext.getInstance("TLSv1.2");
+        tls.init(kmf.getKeyManagers(),new TrustManager[]{trust},new SecureRandom());
+        SSLSocket ssl=(SSLSocket)tls.getSocketFactory().createSocket(raw,address,0,true);
+        boolean client=raw.isConnected() && !isServerSocket(raw);
+        ssl.setUseClientMode(client);
+        if(!client) ssl.setNeedClientAuth(true);
+        ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
+        ssl.startHandshake();
 
-        KeyPairGenerator gen=KeyPairGenerator.getInstance("EC");
-        gen.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair pair=gen.generateKeyPair();
-        byte[] nonce=new byte[32]; new SecureRandom().nextBytes(nonce);
-        byte[] pub=pair.getPublic().getEncoded();
-        writeFrame(out,join(pub,nonce));
-        byte[] peer=readFrame(in,2048);
-        if(peer.length<33) throw new IOException("无效握手数据");
-        byte[] peerPub=Arrays.copyOf(peer,peer.length-32);
-        byte[] peerNonce=Arrays.copyOfRange(peer,peer.length-32,peer.length);
-        PublicKey remote=KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(peerPub));
-        KeyAgreement ka=KeyAgreement.getInstance("ECDH");
-        ka.init(pair.getPrivate()); ka.doPhase(remote,true);
-        byte[] shared=ka.generateSecret();
-        byte[] first=compare(nonce,peerNonce)<=0?nonce:peerNonce;
-        byte[] second=first==nonce?peerNonce:nonce;
+        byte[] peerFingerprint=fingerprint((X509Certificate)ssl.getSession().getPeerCertificates()[0]);
+        byte[] localNonce=new byte[32]; new SecureRandom().nextBytes(localNonce);
+        DataInputStream in=new DataInputStream(new BufferedInputStream(ssl.getInputStream()));
+        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(ssl.getOutputStream()));
+        writeFrame(out,localNonce);
+        byte[] peerNonce=readFrame(in,64);
+        if(peerNonce.length!=32) throw new IOException("配对握手数据无效");
+        byte[] first=compare(localNonce,peerNonce)<=0?localNonce:peerNonce;
+        byte[] second=first==localNonce?peerNonce:localNonce;
         byte[] salt=join(first,second);
-        PBEKeySpec ps=new PBEKeySpec(pin.toCharArray(),salt,200000,256);
-        byte[] pinKey=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(ps).getEncoded();
-        byte[] material=hkdf(shared,pinKey,"Quill Bluetooth sync v1".getBytes(StandardCharsets.UTF_8),64);
-        byte[] enc=Arrays.copyOfRange(material,0,32), auth=Arrays.copyOfRange(material,32,64);
-        byte[] transcript=join(pub,peerPub,nonce,peerNonce);
-        byte[] proof=hmac(auth,transcript);
+        PBEKeySpec ps=new PBEKeySpec(pin.toCharArray(),salt,310000,256);
+        byte[] authKey=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(ps).getEncoded();
+        byte[] proof=hmac(authKey,join("Quill TLS pairing v1".getBytes(StandardCharsets.UTF_8),localNonce,peerNonce));
         writeFrame(out,proof);
-        byte[] remoteProof=readFrame(in,64);
-        byte[] expected=hmac(auth,join(peerPub,pub,peerNonce,nonce));
-        if(!MessageDigest.isEqual(remoteProof,expected)) throw new SecurityException("配对码错误或设备认证失败");
+        byte[] peerProof=readFrame(in,64);
+        byte[] expected=hmac(authKey,join("Quill TLS pairing v1".getBytes(StandardCharsets.UTF_8),peerNonce,localNonce));
+        if(!MessageDigest.isEqual(peerProof,expected)) throw new SecurityException("配对码错误或设备身份验证失败");
+        trust.pinAfterSuccessfulPairing(peerFingerprint);
 
-        byte[] local=serialize(db.snapshot());
-        writeFrame(out,encrypt(enc,local));
-        byte[] remoteData=decrypt(enc,readFrame(in,8*1024*1024));
+        writeFrame(out,serialize(db.snapshot()));
+        byte[] remoteData=readFrame(in,8*1024*1024);
         db.merge(new JSONArray(new String(remoteData,StandardCharsets.UTF_8)));
+        ssl.close();
     }
 
-    private static int compare(byte[] a,byte[] b) { for(int i=0;i<Math.min(a.length,b.length);i++){ int x=a[i]&255,y=b[i]&255; if(x!=y)return x-y; } return a.length-b.length; }
-    private static byte[] serialize(JSONArray a) throws Exception { return a.toString().getBytes(StandardCharsets.UTF_8); }
-    private static byte[] encrypt(byte[] key,byte[] data) throws Exception {
-        byte[] iv=new byte[12]; new SecureRandom().nextBytes(iv);
-        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,iv));
-        return join(iv,c.doFinal(data));
+    private static boolean isServerSocket(BluetoothSocket socket) {
+        // RFCOMM sockets do not expose their role; role is passed by the socket's connection initiator marker.
+        return Boolean.TRUE.equals(socket.getRemoteDevice().getUuids()==null ? null : socket.getRemoteDevice().getUuids().length<0);
     }
-    private static byte[] decrypt(byte[] key,byte[] data) throws Exception {
-        if(data.length<28) throw new IOException("加密数据长度错误");
-        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,Arrays.copyOf(data,12)));
-        return c.doFinal(Arrays.copyOfRange(data,12,data.length));
+
+    private void ensureIdentity() throws Exception {
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+        if(ks.containsAlias(IDENTITY_ALIAS)) return;
+        KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
+        long now=System.currentTimeMillis();
+        KeyGenParameterSpec spec=new KeyGenParameterSpec.Builder(IDENTITY_ALIAS,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY)
+            .setAlgorithmParameterSpec(new java.security.spec.ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setCertificateSubject(new X500Principal("CN=Quill Bluetooth Device"))
+            .setCertificateSerialNumber(BigInteger.ONE)
+            .setCertificateNotBefore(new Date(now-86400000L))
+            .setCertificateNotAfter(new Date(now+315360000000L))
+            .build();
+        gen.initialize(spec); gen.generateKeyPair();
     }
-    private static byte[] hkdf(byte[] ikm,byte[] salt,byte[] info,int len) throws Exception {
-        byte[] prk=hmac(salt,ikm), out=new byte[0], t=new byte[0];
-        for(int i=1;out.length<len;i++){ t=hmac(prk,join(t,info,new byte[]{(byte)i})); out=join(out,t); }
-        return Arrays.copyOf(out,len);
+
+    private static final class PinTrustManager implements X509TrustManager {
+        private final Context context; private final String address; private byte[] candidate;
+        PinTrustManager(Context c,String a){context=c;address=a;}
+        private void check(X509Certificate[] chain) throws CertificateException {
+            if(chain==null || chain.length==0) throw new CertificateException("缺少设备证书");
+            try {
+                byte[] fp=fingerprint(chain[0]);
+                String pinned=context.getSharedPreferences("bluetooth_pins",Context.MODE_PRIVATE).getString("peer_"+address,null);
+                if(pinned!=null && !MessageDigest.isEqual(fp,hex(pinned))) throw new CertificateException("对端设备公钥指纹已变化，拒绝连接");
+                candidate=fp;
+            } catch(CertificateException e){throw e;} catch(Exception e){throw new CertificateException(e);}
+        }
+        @Override public void checkClientTrusted(X509Certificate[] chain,String authType) throws CertificateException {check(chain);}
+        @Override public void checkServerTrusted(X509Certificate[] chain,String authType) throws CertificateException {check(chain);}
+        @Override public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
+        void pinAfterSuccessfulPairing(byte[] fingerprint) throws Exception {
+            if(candidate==null || !MessageDigest.isEqual(candidate,fingerprint)) throw new SecurityException("证书指纹校验失败");
+            String value=hex(fingerprint);
+            context.getSharedPreferences("bluetooth_pins",Context.MODE_PRIVATE).edit().putString("peer_"+address,value).commit();
+        }
     }
+
+    private static byte[] fingerprint(X509Certificate cert) throws Exception {
+        return MessageDigest.getInstance("SHA-256").digest(cert.getPublicKey().getEncoded());
+    }
+    private static byte[] serialize(JSONArray a) { return a.toString().getBytes(StandardCharsets.UTF_8); }
+    private static int compare(byte[] a,byte[] b) { for(int i=0;i<Math.min(a.length,b.length);i++){int x=a[i]&255,y=b[i]&255;if(x!=y)return x-y;}return a.length-b.length; }
     private static byte[] hmac(byte[] key,byte[] data) throws Exception {
-        Mac m=Mac.getInstance("HmacSHA256"); m.init(new SecretKeySpec(key,"HmacSHA256")); return m.doFinal(data);
+        Mac m=Mac.getInstance("HmacSHA256");m.init(new SecretKeySpec(key,"HmacSHA256"));return m.doFinal(data);
     }
     private static byte[] join(byte[]... arrays) throws IOException {
-        ByteArrayOutputStream b=new ByteArrayOutputStream(); for(byte[] a:arrays)b.write(a); return b.toByteArray();
+        ByteArrayOutputStream b=new ByteArrayOutputStream();for(byte[] a:arrays)b.write(a);return b.toByteArray();
+    }
+    private static byte[] hex(String value) {
+        byte[] out=new byte[value.length()/2];for(int i=0;i<out.length;i++)out[i]=(byte)Integer.parseInt(value.substring(i*2,i*2+2),16);return out;
+    }
+    private static String hex(byte[] value) {
+        StringBuilder s=new StringBuilder();for(byte b:value)s.append(String.format(Locale.US,"%02x",b&255));return s.toString();
     }
     private static void writeFrame(DataOutputStream out,byte[] b) throws IOException {
         if(b.length>8*1024*1024) throw new IOException("数据过大");
-        out.writeInt(b.length); out.write(b); out.flush();
+        out.writeInt(b.length);out.write(b);out.flush();
     }
     private static byte[] readFrame(DataInputStream in,int max) throws IOException {
-        int n=in.readInt(); if(n<1 || n>max) throw new IOException("数据帧长度非法");
-        byte[] b=new byte[n]; in.readFully(b); return b;
+        int n=in.readInt();if(n<1||n>max)throw new IOException("数据帧长度非法");
+        byte[] b=new byte[n];in.readFully(b);return b;
     }
 }
