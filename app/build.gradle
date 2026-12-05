@@ -28,7 +28,7 @@ android {
 
     flavorDimensions += 'instance'
     productFlavors {
-        main { dimension 'instance'; applicationId 'com.nkjeff.bjtb'; resValue 'string', 'app_name', 'quill' }
+        primary { dimension 'instance'; applicationId 'com.nkjeff.bjtb'; resValue 'string', 'app_name', 'quill' }
         two { dimension 'instance'; applicationId 'com.nkjeff.bjtb.two'; resValue 'string', 'app_name', 'quill 2' }
         three { dimension 'instance'; applicationId 'com.nkjeff.bjtb.three'; resValue 'string', 'app_name', 'quill 3' }
         four { dimension 'instance'; applicationId 'com.nkjeff.bjtb.four'; resValue 'string', 'app_name', 'quill 4' }
