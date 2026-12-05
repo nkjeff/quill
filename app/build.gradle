@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.nkjeff.quill'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.nkjeff.bjtb'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    flavorDimensions += 'instance'
+    productFlavors {
+        main { dimension 'instance'; applicationId 'com.nkjeff.bjtb'; resValue 'string', 'app_name', 'quill' }
+        two { dimension 'instance'; applicationId 'com.nkjeff.bjtb.two'; resValue 'string', 'app_name', 'quill 2' }
+        three { dimension 'instance'; applicationId 'com.nkjeff.bjtb.three'; resValue 'string', 'app_name', 'quill 3' }
+        four { dimension 'instance'; applicationId 'com.nkjeff.bjtb.four'; resValue 'string', 'app_name', 'quill 4' }
+    }
+
+    buildTypes {
+        debug { }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('SIGNING_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.maybeCreate('release').tap {
+                    storeFile file(System.getenv('SIGNING_KEYSTORE_PATH'))
+                    storePassword System.getenv('SIGNING_KEYSTORE_PASSWORD')
+                    keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                    keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+                }
+            }
+        }
+    }
+
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
