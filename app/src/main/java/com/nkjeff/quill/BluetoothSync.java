@@ -72,7 +72,9 @@ final class BluetoothSync {
         KeyAgreement ka=KeyAgreement.getInstance("ECDH");
         ka.init(pair.getPrivate()); ka.doPhase(remote,true);
         byte[] shared=ka.generateSecret();
-        byte[] first=compare(nonce,peerNonce)<=0?nonce:peerNonce;\n        byte[] second=first==nonce?peerNonce:nonce;\n        byte[] salt=join(first,second);
+        byte[] first=compare(nonce,peerNonce)<=0?nonce:peerNonce;
+        byte[] second=first==nonce?peerNonce:nonce;
+        byte[] salt=join(first,second);
         PBEKeySpec ps=new PBEKeySpec(pin.toCharArray(),salt,200000,256);
         byte[] pinKey=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(ps).getEncoded();
         byte[] material=hkdf(shared,pinKey,"Quill Bluetooth sync v1".getBytes(StandardCharsets.UTF_8),64);
@@ -90,7 +92,8 @@ final class BluetoothSync {
         db.merge(new JSONArray(new String(remoteData,StandardCharsets.UTF_8)));
     }
 
-    private static int compare(byte[] a,byte[] b) { for(int i=0;i<Math.min(a.length,b.length);i++){ int x=a[i]&255,y=b[i]&255; if(x!=y)return x-y; } return a.length-b.length; }\n    private static byte[] serialize(JSONArray a) throws Exception { return a.toString().getBytes(StandardCharsets.UTF_8); }
+    private static int compare(byte[] a,byte[] b) { for(int i=0;i<Math.min(a.length,b.length);i++){ int x=a[i]&255,y=b[i]&255; if(x!=y)return x-y; } return a.length-b.length; }
+    private static byte[] serialize(JSONArray a) throws Exception { return a.toString().getBytes(StandardCharsets.UTF_8); }
     private static byte[] encrypt(byte[] key,byte[] data) throws Exception {
         byte[] iv=new byte[12]; new SecureRandom().nextBytes(iv);
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
