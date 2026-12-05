@@ -56,7 +56,7 @@ jobs:
           mkdir -p release
           : > release/build-report.txt
           expected_cert=$(printf "%s" "$SIGNING_CERT_SHA256" | tr -d ":" | tr "[:upper:]" "[:lower:]")
-echo "Signing certificate SHA-256: $SIGNING_CERT_SHA256" | tee -a release/build-report.txt
+          echo "Signing certificate SHA-256: $SIGNING_CERT_SHA256" | tee -a release/build-report.txt
           for apk in app/build/outputs/apk/*/release/*.apk; do
             test -f "$apk"
             name=$(basename "$apk")
