@@ -33,7 +33,7 @@ final class BluetoothSync {
                 if(a==null || !a.isEnabled()) throw new IOException("请先开启蓝牙");
                 server=a.listenUsingRfcommWithServiceRecord(SERVICE_NAME,SERVICE);
                 socket=server.accept();
-                exchange(socket,pin);
+                exchange(socket,pin,false);
                 cb.done("同步完成");
             } catch(Exception e) { cb.done("同步失败："+safe(e)); }
             finally { try { if(socket!=null) socket.close(); } catch(Exception ignored){} try { if(server!=null) server.close(); } catch(Exception ignored){} }
@@ -46,7 +46,7 @@ final class BluetoothSync {
             try {
                 socket=device.createRfcommSocketToServiceRecord(SERVICE);
                 socket.connect();
-                exchange(socket,pin);
+                exchange(socket,pin,true);
                 cb.done("同步完成");
             } catch(Exception e) { cb.done("同步失败："+safe(e)); }
             finally { try { if(socket!=null) socket.close(); } catch(Exception ignored){} }
@@ -57,7 +57,7 @@ final class BluetoothSync {
         String m=e.getMessage(); return m==null?e.getClass().getSimpleName():m;
     }
 
-    private void exchange(BluetoothSocket raw,String pin) throws Exception {
+    private void exchange(BluetoothSocket raw,String pin,boolean client) throws Exception {
         if(pin==null || !pin.matches("[0-9]{8}")) throw new IOException("配对码必须是8位数字");
         String address=raw.getRemoteDevice().getAddress();
         PinTrustManager trust=new PinTrustManager(context,address);
@@ -68,7 +68,6 @@ final class BluetoothSync {
         SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(kmf.getKeyManagers(),new TrustManager[]{trust},new SecureRandom());
         SSLSocket ssl=(SSLSocket)tls.getSocketFactory().createSocket(raw,address,0,true);
-        boolean client=raw.isConnected() && !isServerSocket(raw);
         ssl.setUseClientMode(client);
         if(!client) ssl.setNeedClientAuth(true);
         ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
@@ -97,11 +96,6 @@ final class BluetoothSync {
         byte[] remoteData=readFrame(in,8*1024*1024);
         db.merge(new JSONArray(new String(remoteData,StandardCharsets.UTF_8)));
         ssl.close();
-    }
-
-    private static boolean isServerSocket(BluetoothSocket socket) {
-        // RFCOMM sockets do not expose their role; role is passed by the socket's connection initiator marker.
-        return Boolean.TRUE.equals(socket.getRemoteDevice().getUuids()==null ? null : socket.getRemoteDevice().getUuids().length<0);
     }
 
     private void ensureIdentity() throws Exception {
