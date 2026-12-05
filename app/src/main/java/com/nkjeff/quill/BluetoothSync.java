@@ -7,6 +7,9 @@ import android.security.keystore.KeyProperties;
 import org.json.*;
 import java.io.*;
 import java.math.BigInteger;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.cert.*;
@@ -67,7 +70,7 @@ final class BluetoothSync {
         kmf.init(ks,null);
         SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(kmf.getKeyManagers(),new TrustManager[]{trust},new SecureRandom());
-        SSLSocket ssl=(SSLSocket)tls.getSocketFactory().createSocket(raw,address,0,true);
+        SSLSocket ssl=(SSLSocket)tls.getSocketFactory().createSocket(new BluetoothSocketAdapter(raw),address,0,true);
         ssl.setUseClientMode(client);
         if(!client) ssl.setNeedClientAuth(true);
         ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
@@ -101,6 +104,30 @@ final class BluetoothSync {
         byte[] remoteData=readFrame(in,8*1024*1024);
         db.merge(new JSONArray(new String(remoteData,StandardCharsets.UTF_8)));
         ssl.close();
+    }
+
+    private static final class BluetoothSocketAdapter extends Socket {
+        private final BluetoothSocket delegate;
+        private int timeout;
+        BluetoothSocketAdapter(BluetoothSocket socket){delegate=socket;}
+        @Override public InputStream getInputStream() throws IOException{return delegate.getInputStream();}
+        @Override public OutputStream getOutputStream() throws IOException{return delegate.getOutputStream();}
+        @Override public synchronized void close() throws IOException{delegate.close();}
+        @Override public boolean isConnected(){return delegate.isConnected();}
+        @Override public boolean isClosed(){return !delegate.isConnected();}
+        @Override public boolean isBound(){return true;}
+        @Override public boolean isInputShutdown(){return false;}
+        @Override public boolean isOutputShutdown(){return false;}
+        @Override public InetAddress getInetAddress(){return null;}
+        @Override public InetAddress getLocalAddress(){return null;}
+        @Override public int getPort(){return 0;}
+        @Override public int getLocalPort(){return 0;}
+        @Override public SocketAddress getRemoteSocketAddress(){return null;}
+        @Override public SocketAddress getLocalSocketAddress(){return null;}
+        @Override public synchronized void setSoTimeout(int value){timeout=value;}
+        @Override public synchronized int getSoTimeout(){return timeout;}
+        @Override public void shutdownInput() throws IOException{delegate.close();}
+        @Override public void shutdownOutput() throws IOException{delegate.close();}
     }
 
     private void ensureIdentity() throws Exception {
