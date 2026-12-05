@@ -49,7 +49,7 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           chmod +x gradlew 2>/dev/null || true
-          gradle --no-daemon assembleMainRelease assembleTwoRelease assembleThreeRelease assembleFourRelease
+          gradle --no-daemon assemblePrimaryRelease assembleTwoRelease assembleThreeRelease assembleFourRelease
       - name: Verify APKs and write build report
         run: |
           set -euo pipefail
